@@ -80,17 +80,23 @@ function Write-Utf8LinesAtomic {
 }
 
 function Get-CurrentSpace {
-    try {
-        $d = Get-PSDrive -Name $DriveLetter -ErrorAction Stop
-        $freeGB  = [math]::Round($d.Free / 1GB, 2)
-        $usedGB  = [math]::Round($d.Used / 1GB, 2)
-        $totalGB = $d.Free + $d.Used
-        $freePct = 0
-        if ($totalGB -gt 0) { $freePct = [math]::Round($d.Free / $totalGB * 100, 1) }
-        return [pscustomobject]@{ FreeGB = $freeGB; UsedGB = $usedGB; FreePct = $freePct }
-    } catch {
-        return $null
+    # 用 DriveInfo 直读，并校验读数：可用空间为 0 或总量为 0 视为读取失败，重试后再放弃。
+    # 说明：Get-PSDrive 的 .Free 是缓存值，偶发返回 0，曾导致误报「剩余 0 GB」，故不再使用。
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            $di    = [System.IO.DriveInfo]::new("$($DriveLetter):")
+            $free  = $di.AvailableFreeSpace
+            $total = $di.TotalSize
+            if ($free -gt 0 -and $total -gt 0) {
+                $freeGB  = [math]::Round($free / 1GB, 2)
+                $usedGB  = [math]::Round(($total - $free) / 1GB, 2)
+                $freePct = [math]::Round($free / $total * 100, 1)
+                return [pscustomobject]@{ FreeGB = $freeGB; UsedGB = $usedGB; FreePct = $freePct }
+            }
+        } catch { }
+        if ($attempt -lt 3) { Start-Sleep -Milliseconds 800 }
     }
+    return $null
 }
 
 function Read-State {
